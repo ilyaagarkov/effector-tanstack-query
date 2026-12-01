@@ -24,11 +24,21 @@ export type {
 export type {
   CreateInfiniteQueryOptions,
   CreateMutationOptions,
+  CreateMutationFactoryOptions,
+  InferMutationResult,
+  InferMutationTypes,
+  MutationFactoryCheck,
+  MutationFactoryInput,
   CreateQueriesItemOptions,
   CreateQueriesOptions,
   CreateQueryOptions,
+  CreateQueryFactoryOptions,
+  CreateInfiniteQueryFactoryOptions,
+  OptionsSource,
+  SourceValue,
   EffectorQueryKey,
   InfiniteQueryResult,
+  MutateWithParams,
   MutationResult,
   MutationStatus,
   QueriesResult,
@@ -36,3 +46,23 @@ export type {
   QueryResult,
   StoreOrValue,
 } from './types'
+
+export { queryOptions } from './queryOptions'
+export { infiniteQueryOptions } from './infiniteQueryOptions'
+export { mutationOptions } from './mutationOptions'
+export type {
+  MutationOptionsWithKey,
+  MutationOptionsWithoutKey,
+} from './mutationOptions'
+
+export type { QueryOptionsWithDataTag } from './optionsCompat'
+export type {
+  DefinedInitialDataOptions,
+  UndefinedInitialDataOptions,
+  UnusedSkipTokenOptions,
+} from './queryOptions'
+export type {
+  DefinedInitialDataInfiniteOptions,
+  UndefinedInitialDataInfiniteOptions,
+  UnusedSkipTokenInfiniteOptions,
+} from './infiniteQueryOptions'

@@ -31,6 +31,8 @@ function createQuery<TQueryFnData, TError = Error, TData = TQueryFnData>(
 | `name`            | `string` (recommended)                                                          | Stable name for SID-based SSR                                                          |
 | ...rest           | All other `QueryObserverOptions`                                                | `staleTime`, `gcTime`, `retry`, `select`, `refetchOnMount`, `refetchOnWindowFocus`, `refetchOnReconnect`, `placeholderData`, `meta`, `networkMode`, ... |
 
+`notifyOnChangeProps` is not an option here. The query's observer always notifies on every change, so the model stores stay current; which changes re-render a component is set on the React hook — `useQuery(query, { notifyOnChangeProps })`, see [Re-renders and tracked results](/effector-tanstack-query/guides/render-tracking/).
+
 `EffectorQueryKey`:
 
 ```ts
@@ -38,6 +40,110 @@ type EffectorQueryKey = ReadonlyArray<
   StoreOrValue<string | number | bigint | boolean | null | undefined | object>
 >
 ```
+
+## Factory form
+
+Pass an existing options factory through `source` and `query`:
+
+```ts
+import { createQuery } from '@effector-tanstack-query/core'
+import { createStore } from 'effector'
+import { todoOptions } from './queries'
+
+const $todoId = createStore(1)
+const todoQuery = createQuery({
+  name: 'todo',
+  source: { todoId: $todoId },
+  query: todoOptions,
+})
+```
+
+`source` accepts a store, a shallow object of stores, or an array/tuple of stores.
+`query` receives their plain values and must synchronously return query options
+with a `queryKey`. The factory runs when the model is created and when source
+values change; keep side effects inside `queryFn`.
+The complete options object updates together, including for prefetch and Suspense.
+A source change does not necessarily fetch: TanStack decides from the key and options.
+
+Array literals preserve per-position types:
+
+```ts
+const $ready = createStore(true)
+const tupleQuery = createQuery({
+  source: [$todoId, $ready],
+  query: ([todoId, ready]) => ({
+    ...todoOptions({ todoId }),
+    enabled: ready,
+  }),
+})
+```
+
+A mutable tuple resolves to a mutable value tuple; a readonly tuple or object
+preserves readonly in the callback type. A predeclared array remains an array,
+without an inferred fixed length. This does not freeze values at runtime.
+
+Shapes are shallow: every top-level entry must be a store. Plain values,
+nested shapes, events and effects are not accepted directly. Use an explicit
+`combine` for mixed, nested or derived parameters:
+
+```ts
+import { combine } from 'effector'
+
+const $parameters = combine({
+  todoId: $todoId,
+  filter: 'active',
+  context: combine({ ready: $ready }),
+})
+
+const combinedQuery = createQuery({
+  source: $parameters,
+  query: ({ todoId, filter, context }) => ({
+    ...todoOptions({ todoId }),
+    enabled: context.ready && filter === 'active',
+  }),
+})
+```
+
+`prefetch` reads the current scoped options and loads the QueryClient cache.
+To also initialize result stores for SSR, use
+[`prefetchQueries`](/effector-tanstack-query/api/prefetch-queries/), which then
+mounts the queries. Completion does not guarantee that every query loaded
+successfully; disabled queries can be skipped and requests can fail.
+
+Only `name`, `enabled` and `refetchInterval` are allowed alongside `source` and
+`query`. `enabled` accepts a boolean or boolean store; `refetchInterval` accepts
+the native value/callback or a `Store<number | false | undefined>`. A defined
+top-level value overrides the factory; `undefined` inherits, while `false` and
+`0` override. The factory may return `enabled` as a boolean or as TanStack's
+`(query) => boolean` callback; a callback is evaluated against the cached query,
+including when `prefetch` decides whether to fetch.
+
+If `query` throws, the exception becomes the query's error for those source
+values: `$status` is `'error'`, `$error` holds the exception, `$data` is
+cleared and `finished.failure` fires. `prefetch` fails with the same error,
+and Suspense hooks throw it to the nearest error boundary. When the source
+changes to values the factory accepts, the query resumes.
+
+Put `select`, `staleTime`, `placeholderData` and other TanStack options inside
+the factory. If composition loses a callback's inferred type, annotate the
+outer parameter:
+
+```ts
+query: ({ todoId }: { todoId: number }) => ({
+  ...todoOptions({ todoId }),
+  select: todo => todo.title,
+})
+```
+
+Factories can return plain options or use compatible native helpers, such as
+`@tanstack/react-query`'s `queryOptions`; our
+[`queryOptions`](/effector-tanstack-query/api/query-options/) is optional.
+A `notifyOnChangeProps` in the returned options — e.g. from a native helper shared with `@tanstack/react-query` — is ignored: the observer always notifies on every change, so model stores stay current.
+`createQuery(queryClient, { source, query })` binds an explicit client.
+If an options object has a defined top-level `queryKey`, the existing inline form takes precedence.
+
+See [reusing factories](/effector-tanstack-query/guides/queries/#reusing-query-options-factories)
+for sharing one definition across consumers.
 
 ## Cancellation
 
@@ -107,8 +213,8 @@ sample({
 
 The payload is the data / error directly (not `{ params, result }` like a
 mutation) — a query has no per-call variations, and its key is resolved by the
-factory. If you need the resolved key alongside the data, add a second `sample`
-that reads `$status` or the internal `__resolvedKey` store.
+factory. To use query parameters in the same reaction, read their stores
+through `sample`'s `source`.
 
 **Baseline — what does _not_ fire.** On the first observation in a scope (e.g.
 `mounted()` over SSR-hydrated cache data) neither event fires. The events track

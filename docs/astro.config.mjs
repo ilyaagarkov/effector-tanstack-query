@@ -87,6 +87,10 @@ export default defineConfig({
               ],
             },
             { label: 'Suspense', slug: 'guides/suspense' },
+            {
+              label: 'Re-renders and tracked results',
+              slug: 'guides/render-tracking',
+            },
             { label: 'Naming & SIDs', slug: 'guides/naming-and-sids' },
           ],
         },
@@ -116,6 +120,7 @@ export default defineConfig({
           label: 'API reference',
           items: [
             { label: 'createQuery', slug: 'api/create-query' },
+            { label: 'Options helpers', slug: 'api/query-options' },
             { label: 'createQueries', slug: 'api/create-queries' },
             { label: 'createMutation', slug: 'api/create-mutation' },
             { label: 'createInfiniteQuery', slug: 'api/create-infinite-query' },

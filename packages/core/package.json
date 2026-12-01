@@ -1,6 +1,6 @@
 {
   "name": "@effector-tanstack-query/core",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "Effector bindings for TanStack Query — core factories (createQuery, createMutation, createInfiniteQuery, createQueries) plus invalidate / cancel / remove / reset cache actions",
   "license": "MIT",
   "author": "Ilya Agarkov <ilya.al.ag@gmail.com>",
@@ -40,7 +40,8 @@
   "files": [
     "dist",
     "src",
-    "!src/__tests__"
+    "!src/__tests__",
+    "LICENSE.TanStack"
   ],
   "sideEffects": false,
   "scripts": {
@@ -49,8 +50,9 @@
     "clean": "rm -rf ./dist ./coverage",
     "test": "vitest --run",
     "test:watch": "vitest",
-    "test:types": "tsc --noEmit",
-    "check:publish": "publint && attw --pack ."
+    "test:types": "tsc --noEmit && tsc -p tsconfig.src.json && tsup --dts-only --out-dir .type-tests-dist && tsc -p tsconfig.registered.json && node type-tests/check-helper-exports.mjs",
+    "test:types:src": "tsc -p tsconfig.src.json",
+    "check:publish": "publint && attw --pack . && node ../../scripts/check-dist.mjs"
   },
   "devDependencies": {
     "@arethetypeswrong/cli": "^0.18.3",

@@ -4,6 +4,51 @@ All notable changes to this project are documented here. The format follows [Kee
 
 Both `@effector-tanstack-query/core` and `@effector-tanstack-query/react` share this changelog. Per-release version numbers below indicate which package shipped which change; entries for a single package mention the other staying at its previous version.
 
+## [2.0.0] — 2026-12-01
+
+Reactive options factories for queries and mutations, and React result hooks that re-render only for the fields a component reads. Thanks to [@ggkguelensan](https://github.com/ggkguelensan), who implemented query options factories ([#18](https://github.com/ilyaagarkov/effector-tanstack-query/pull/18)) and reported the issues behind most of this release.
+
+### Breaking
+
+- **Result hooks re-render only for the fields a component reads** ([#27](https://github.com/ilyaagarkov/effector-tanstack-query/issues/27)) — `@effector-tanstack-query/react`. `useQuery`, `useQueries`, `useInfiniteQuery`, `useMutation`, `useSuspenseQuery`, `useSuspenseQueries` and `useSuspenseInfiniteQuery` used to subscribe to every result store, so a component reading only `data` re-rendered twice on each background refetch (`isFetching` on, then off). They now track the fields read and skip the rest, matching the default of `@tanstack/react-query`.
+
+  Tracking is per item and per field in `useQueries` / `useSuspenseQueries`. The Suspense hooks still always re-render when a query goes back to `pending` or fails, so suspending and error boundaries work whatever the component reads. Effector stores are unaffected: `query.$isFetching` and the rest still receive every update.
+
+- **Suspense hooks keep rendering data when a refetch fails** — `@effector-tanstack-query/react`. `useSuspenseQuery`, `useSuspenseInfiniteQuery` and `useSuspenseQueries` threw every query error to the error boundary, even when the query still had data. Now an error is thrown only when there is no data — `@tanstack/react-query`'s default. After a failed refetch the hook returns the data with `status: 'error'`, `isError: true` and `error` set. `UseSuspenseQueryResult` / `UseSuspenseInfiniteQueryResult` are now unions on `status` (`isError` narrows `error` to `TError`) instead of always `'success'`.
+
+- **`notifyOnChangeProps` removed from factory option types** — `@effector-tanstack-query/core`. `createQuery`, `createInfiniteQuery`, `createQueries` items, `queryOptions` and `infiniteQueryOptions` accepted it, but the observer always forced `'all'` so the model stores stay current, and the value was silently ignored. It's now a type error; set it on the React hook instead. Options objects built elsewhere (e.g. native `@tanstack/react-query` helpers) are still accepted, and the value is still ignored.
+
+### Fixed
+
+- **The whole `@tanstack/query-core` `^5.0.0` peer range works** — both packages. Below 5.80 the declarations didn't type-check: the infinite observer types take an extra `TQueryData` parameter there, `observer.options.queryKey` is optional in 5.0, and 5.0 types `enabled` as boolean only. The types now follow the installed version. `createQueries` no longer rejects a `queryOptions` factory on Query Core 5.0, where the item options inferred the key together with its `DataTag` symbols. `$isFetchNextPageError` / `$isFetchPreviousPageError` stay `false` before Query Core 5.36 instead of receiving `undefined`. CI runs the suites against nine versions from 5.0.0 to the latest; [installation](https://ilyaagarkov.github.io/effector-tanstack-query/introduction/installation/#tanstack-query-versions) lists what needs which version.
+
+- **`onMutate` result types reach per-call callbacks** ([#21](https://github.com/ilyaagarkov/effector-tanstack-query/issues/21)) — both packages. `createMutation` accepted the type of `onMutate`'s result but returned `MutationResult<TData, TError, TVariables>` without it, so the third argument of `mutateWith`'s `onSuccess` / `onError` / `onSettled` was `unknown`. `MutationResult`, `UseMutationResult` and `useMutation` now carry `TOnMutateResult` (default `unknown`), and the callbacks receive `TOnMutateResult | undefined`, as upstream. Existing three-generic calls and annotations still compile. New exported type: `MutateWithParams`.
+
+- **`createQueries` accepts ready-made options factories** ([#23](https://github.com/ilyaagarkov/effector-tanstack-query/issues/23)) — `@effector-tanstack-query/core`. The item options typed `enabled` as `boolean`, so `query: todoOptions` failed with any `queryOptions` helper (ours or `@tanstack/react-query`'s), whose output allows `boolean | ((query) => boolean)`. `enabled` now has TanStack's type, and `prefetch` evaluates a callback `enabled` like `createQuery` does — a disabled or throwing callback skips that item. Item observers also always notify on every change, so a narrower `notifyOnChangeProps` in the client's defaults or in options built elsewhere no longer leaves `$items` stale.
+
+### Added
+
+- **Query options factories with reactive sources** ([#17](https://github.com/ilyaagarkov/effector-tanstack-query/issues/17), [#18](https://github.com/ilyaagarkov/effector-tanstack-query/pull/18) by [@ggkguelensan](https://github.com/ggkguelensan)) — both packages. `createQuery({ source, query })` and `createInfiniteQuery({ source, query })` reuse an existing TanStack options factory: `source` is a store, a shallow object of stores or a store tuple, `query` receives their plain values. Each source change applies the complete options snapshot to the observer, and `prefetch` and the React Suspense hooks use the same scoped snapshot. Only `name`, `enabled` and `refetchInterval` can accompany `source` and `query`; everything else, including `select`, belongs to the factory. Native `@tanstack/react-query` factories work as is. An exception thrown by the factory becomes the query's error (`$status: 'error'`, `finished.failure`, the Suspense error boundary) instead of being swallowed by effector, and the query resumes once the source yields valid options. New exports: `queryOptions`, `infiniteQueryOptions`, `CreateQueryFactoryOptions`, `CreateInfiniteQueryFactoryOptions`, `OptionsSource`, `SourceValue`, `QueryOptionsWithDataTag` and the `*InitialData*Options` / `UnusedSkipToken*Options` helper types.
+
+- **Mutation options factories** ([#22](https://github.com/ilyaagarkov/effector-tanstack-query/issues/22)) — `@effector-tanstack-query/core`. `createMutation({ source, mutation })` (with or without an explicit `QueryClient`) reuses an existing mutation options factory with reactive parameters: `source` is a store or a shallow shape of stores, `mutation` receives their plain values. Data, error (including a registered default), variables and the `onMutate` result are inferred from the returned options. Options follow the source the way `useMutation(options(params))` does on re-render: they apply to the next call through `MutationObserver.setOptions`, a pending call gets the new options, and a new `mutationKey` resets the observer. A throwing factory fails the next call with its error. Mixing inline options into the factory form is a type error. The inline form is unchanged. New exports: `mutationOptions` (a typed identity helper that depends only on `@tanstack/query-core`), `CreateMutationFactoryOptions`, `MutationFactoryInput`, `MutationFactoryCheck`, `InferMutationTypes`, `InferMutationResult`, `MutationOptionsWithKey`, `MutationOptionsWithoutKey`.
+
+- **`notifyOnChangeProps` option** on every result hook: `'tracked'` (default), `'all'` to re-render on every field as in 1.x, or a list of fields (`['data', 'error']`) to re-render on those only, whatever the component reads. The list is typed to the hook's result fields. Exported types: `NotifyOnChangeProps`, `ResultHookOptions`, `ResultField`.
+
+### Migrating
+
+Most components need no change — they read their fields during render and simply re-render less. Check code that relies on a re-render for a field it doesn't read during render:
+
+- **Effects without a dependency list** used as "on any query change" — they ran after each refetch (`isFetching` flipped twice) and now run only when a read field changes. Subscribe to the field (`useEffect(..., [isFetching])`), move the reaction to the model (`sample({ clock: q.finished.success, ... })`), or pass `{ notifyOnChangeProps: 'all' }`.
+- **Render-count assertions** in tests (Profiler, `renderHook`) see fewer renders.
+
+Reads in handlers and effects keep working: a field read there returns its value as of the render and is tracked from then on. Spreading the result (`{...result}`, object rest) and `JSON.stringify(result)` read every field, so those components keep re-rendering on all of them. The result is a `Proxy`, as in `@tanstack/react-query`: `console.log(result)` shows the values without tracking them, and `structuredClone(result)` throws — clone `{ ...result }` instead. See [Re-renders and tracked results](https://ilyaagarkov.github.io/effector-tanstack-query/guides/render-tracking/).
+
+## [1.0.1] — 2026-09-24
+
+### Fixed
+
+- **Shared query observer lifecycle** ([#19](https://github.com/ilyaagarkov/effector-tanstack-query/issues/19)) — `@effector-tanstack-query/core`. Unmounting one consumer of a `createQuery` / `createInfiniteQuery` model no longer tears down the observer for other consumers in the same Scope. The observer is reference-counted per Scope: created on the first `mounted()`, destroyed on the last `unmounted()`. Thanks [@ggkguelensan](https://github.com/ggkguelensan) for the report.
+
 ## [1.0.0] — 2026-08-07
 
 Stable 1.0. The public API is unchanged from `1.0.0-rc.1`; this release publishes it under the `latest` dist-tag.
@@ -148,6 +193,9 @@ Initial public release.
 - `@effector-tanstack-query/react`: `useQuery`, `useInfiniteQuery`, `useMutation`, `useSuspenseQuery`, `useSuspenseInfiniteQuery`.
 - Per-package READMEs for npm pages, project docs site, working CSR and SSR examples.
 
+[2.0.0]: https://github.com/ilyaagarkov/effector-tanstack-query/releases/tag/v2.0.0
+[1.0.1]: https://github.com/ilyaagarkov/effector-tanstack-query/releases/tag/v1.0.1
+[1.0.0]: https://github.com/ilyaagarkov/effector-tanstack-query/releases/tag/v1.0.0
 [1.0.0-rc.1]: https://github.com/ilyaagarkov/effector-tanstack-query/releases/tag/v1.0.0-rc.1
 [0.5.0]: https://github.com/ilyaagarkov/effector-tanstack-query/releases/tag/v0.5.0
 [0.4.0]: https://github.com/ilyaagarkov/effector-tanstack-query/releases/tag/v0.4.0

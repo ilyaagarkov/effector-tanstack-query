@@ -1,6 +1,6 @@
 {
   "name": "@effector-tanstack-query/react",
-  "version": "1.0.1",
+  "version": "2.0.0",
   "description": "React hooks for @effector-tanstack-query/core — useQuery, useQueries, useMutation, useInfiniteQuery, useSuspenseQuery, useSuspenseQueries, useSuspenseInfiniteQuery, useIsFetching, useIsMutating",
   "license": "MIT",
   "author": "Ilya Agarkov <ilya.al.ag@gmail.com>",
@@ -61,8 +61,9 @@
     "clean": "rm -rf ./dist ./coverage",
     "test": "vitest --run",
     "test:watch": "vitest",
-    "test:types": "tsc --noEmit",
-    "check:publish": "publint && attw --pack ."
+    "test:types": "tsc --noEmit && tsc -p tsconfig.src.json",
+    "test:types:src": "tsc -p tsconfig.src.json",
+    "check:publish": "publint && attw --pack . && node ../../scripts/check-dist.mjs"
   },
   "dependencies": {
     "@effector-tanstack-query/core": "workspace:*"

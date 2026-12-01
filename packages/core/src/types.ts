@@ -1,9 +1,9 @@
-import type { Event, EventCallable, Store } from 'effector'
+import type { InfiniteObserver, InfiniteOptions, NoInfer } from './optionsCompat'
+import type { Event, EventCallable, GetCombinedValue, Store } from 'effector'
 import type {
+  DefaultError,
   FetchStatus,
   InfiniteData,
-  InfiniteQueryObserver,
-  InfiniteQueryObserverOptions,
   MutateOptions,
   MutationObserver,
   MutationObserverOptions,
@@ -67,7 +67,7 @@ export interface CreateQueryOptions<
     TQueryFnData,
     ResolvedQueryKey<TQueryKey>
   >,
-  'queryKey' | 'enabled' | 'refetchInterval'
+  'queryKey' | 'enabled' | 'refetchInterval' | 'notifyOnChangeProps'
 > {
   queryKey: TQueryKey
   enabled?: StoreOrValue<boolean>
@@ -193,20 +193,20 @@ export interface CreateInfiniteQueryOptions<
   TData = InfiniteData<TQueryFnData, TPageParam>,
   TQueryKey extends EffectorQueryKey = EffectorQueryKey,
 > extends Omit<
-  InfiniteQueryObserverOptions<
+  InfiniteOptions<
     TQueryFnData,
     TError,
     TData,
     ResolvedQueryKey<TQueryKey>,
     TPageParam
   >,
-  'queryKey' | 'enabled' | 'refetchInterval'
+  'queryKey' | 'enabled' | 'refetchInterval' | 'notifyOnChangeProps'
 > {
   queryKey: TQueryKey
   enabled?: StoreOrValue<boolean>
   /** See {@link CreateQueryOptions.refetchInterval}. */
   refetchInterval?:
-    | InfiniteQueryObserverOptions<
+    | InfiniteOptions<
         TQueryFnData,
         TError,
         TData,
@@ -251,7 +251,7 @@ export interface InfiniteQueryResult<
   unmounted: EventCallable<void>
   /** See {@link QueryResult.$observer}. */
   $observer: Store<
-    InfiniteQueryObserver<any, TError, TData, QueryKey, TPageParam> | null
+    InfiniteObserver<any, TError, TData, QueryKey, TPageParam> | null
   >
   /** See {@link QueryResult.$queryClient}. */
   $queryClient: Store<QueryClient | null>
@@ -270,14 +270,35 @@ export type CreateMutationOptions<
 > = MutationObserverOptions<TData, TError, TVariables, TOnMutateResult> & {
   /** See {@link CreateQueryOptions.name}. */
   name?: string
+  // Fields of the factory form; rejected so the two forms can't be mixed.
+  source?: never
+  mutation?: never
 }
 
 export type MutationStatus = 'idle' | 'pending' | 'success' | 'error'
+
+/**
+ * Per-call callbacks for {@link MutationResult.mutateWith}. Each receives the
+ * result of the options' `onMutate` — `undefined` when it isn't set or
+ * didn't run, as upstream.
+ */
+export type MutateWithParams<
+  TData = unknown,
+  TError = Error,
+  TVariables = void,
+  TOnMutateResult = unknown,
+> = {
+  variables: TVariables
+  onSuccess?: MutateOptions<TData, TError, TVariables, TOnMutateResult>['onSuccess']
+  onError?: MutateOptions<TData, TError, TVariables, TOnMutateResult>['onError']
+  onSettled?: MutateOptions<TData, TError, TVariables, TOnMutateResult>['onSettled']
+}
 
 export interface MutationResult<
   TData = unknown,
   TError = Error,
   TVariables = void,
+  TOnMutateResult = unknown,
 > {
   /** The mutation result data, or `undefined` before success */
   $data: Store<TData | undefined>
@@ -298,7 +319,7 @@ export interface MutationResult<
   /** `true` when the mutation has not yet been triggered */
   $isIdle: Store<boolean>
   /** Per-scope MutationObserver. Created on `start()`. See {@link QueryResult.$observer}. */
-  $observer: Store<MutationObserver<TData, TError, TVariables, any> | null>
+  $observer: Store<MutationObserver<TData, TError, TVariables, TOnMutateResult> | null>
   /** See {@link QueryResult.$queryClient}. */
   $queryClient: Store<QueryClient | null>
   /** Triggers the mutation with the given variables */
@@ -308,12 +329,9 @@ export interface MutationResult<
    * observer-level ones. Use when you need component-local reactions
    * (e.g. navigate after success) without module-level `sample` wiring.
    */
-  mutateWith: EventCallable<{
-    variables: TVariables
-    onSuccess?: MutateOptions<TData, TError, TVariables>['onSuccess']
-    onError?: MutateOptions<TData, TError, TVariables>['onError']
-    onSettled?: MutateOptions<TData, TError, TVariables>['onSettled']
-  }>
+  mutateWith: EventCallable<
+    MutateWithParams<TData, TError, TVariables, TOnMutateResult>
+  >
   /** Resets the mutation state back to idle */
   reset: EventCallable<void>
   /**
@@ -360,10 +378,12 @@ export interface QueryItemState<TItem, TData, TError = Error> {
  * Per-item query options produced by `createQueries({ query })`. A pure
  * function of one source item — no effector stores, no closures over
  * mutable state. Reactivity comes from the source store; whenever it
- * updates, this callback re-runs to compute fresh options.
+ * updates, this callback re-runs to compute fresh options. Ready-made
+ * `queryOptions` factories fit as is.
  *
- * `enabled` is a plain boolean (not a `Store`) for the same reason —
- * it's derived from the item, so reactivity is already covered.
+ * `enabled` is TanStack's: a boolean or a `(query) => boolean` callback,
+ * not a `Store` — it's derived from the item, so reactivity is already
+ * covered.
  */
 export interface CreateQueriesItemOptions<
   TQueryFnData,
@@ -372,10 +392,11 @@ export interface CreateQueriesItemOptions<
   TQueryKey extends ReadonlyArray<unknown>,
 > extends Omit<
     QueryObserverOptions<TQueryFnData, TError, TData, TQueryFnData, TQueryKey>,
-    'queryKey' | 'enabled'
+    'queryKey' | 'notifyOnChangeProps'
   > {
-  queryKey: TQueryKey
-  enabled?: boolean
+  // Infer the key from the options' callbacks, not from the extra DataTag
+  // symbols a helper puts on it (Query Core 5.0 rejected tagged keys here).
+  queryKey: NoInfer<TQueryKey>
 }
 
 export interface CreateQueriesOptions<
@@ -483,3 +504,183 @@ export interface QueriesResult<TItem, TData = unknown, TError = Error> {
    */
   readonly __family: true
 }
+
+/** Query calls use the default client or an explicit first argument. */
+export type QueryArguments<TOptions> =
+  | [options: TOptions]
+  | [queryClient: QueryClient, options: TOptions]
+
+/** One store or a shallow object/array of stores; use combine for nested shapes. */
+export type OptionsSource =
+  | Store<unknown>
+  | Readonly<Record<string, Store<unknown>>>
+  // Infer array literals as tuples while rejecting undefined/non-store entries.
+  | (ReadonlyArray<Store<unknown>> &
+      readonly [Store<unknown>?, ...Store<unknown>[]])
+export type SourceValue<TSource extends OptionsSource> =
+  TSource extends Store<infer V>
+    ? V
+    : GetCombinedValue<TSource>
+
+type FactoryOverrides<Interval> = {
+  name?: string
+  enabled?: StoreOrValue<boolean>
+  refetchInterval?: Interval | Store<number | false | undefined>
+}
+type FactoryOnly<Options> = {
+  [P in Exclude<keyof Options, 'enabled' | 'refetchInterval'>]?: never
+}
+
+/**
+ * Reuses ordinary options factories. The factory may return `enabled` as a
+ * boolean or TanStack's `(query) => boolean` callback. An exception thrown by
+ * `query` becomes the query's error for the current source values.
+ */
+export type CreateQueryFactoryOptions<
+  TSource extends OptionsSource,
+  TQueryFnData = unknown,
+  TError = DefaultError,
+  TData = TQueryFnData,
+  TQueryKey extends QueryKey = QueryKey,
+> = {
+  source: TSource
+  // Infer keys from the options' callbacks, not their extra DataTag symbols.
+  query: (
+    source: SourceValue<TSource>,
+  ) => Omit<
+    QueryObserverOptions<TQueryFnData, TError, TData, TQueryFnData, TQueryKey>,
+    'queryKey' | 'notifyOnChangeProps'
+  > & { queryKey: NoInfer<TQueryKey> }
+} & FactoryOverrides<
+  QueryObserverOptions<
+    NoInfer<TQueryFnData>,
+    NoInfer<TError>,
+    NoInfer<TData>,
+    NoInfer<TQueryFnData>,
+    NoInfer<TQueryKey>
+  >['refetchInterval']
+> &
+  FactoryOnly<QueryObserverOptions>
+
+export type CreateInfiniteQueryFactoryOptions<
+  TSource extends OptionsSource,
+  TQueryFnData = unknown,
+  TError = DefaultError,
+  TPageParam = unknown,
+  TData = InfiniteData<TQueryFnData, TPageParam>,
+  TQueryKey extends QueryKey = QueryKey,
+> = {
+  source: TSource
+  query: (
+    source: SourceValue<TSource>,
+  ) => Omit<
+    InfiniteOptions<TQueryFnData, TError, TData, TQueryKey, TPageParam>,
+    'queryKey' | 'notifyOnChangeProps'
+  > & { queryKey: NoInfer<TQueryKey> }
+} & FactoryOverrides<
+  InfiniteOptions<
+    NoInfer<TQueryFnData>,
+    NoInfer<TError>,
+    NoInfer<TData>,
+    NoInfer<TQueryKey>,
+    NoInfer<TPageParam>
+  >['refetchInterval']
+> &
+  FactoryOnly<InfiniteOptions>
+
+/**
+ * Reuses an ordinary mutation options factory. `source` supplies contextual
+ * parameters (e.g. the edited entity); `variables` stay the payload of each
+ * call. The factory reruns on every source change and its options apply to
+ * the observer, as `useMutation(options(params))` does on re-render. An
+ * exception thrown by `mutation` fails the next call with that error.
+ *
+ * This form takes the result types as explicit generics. Without them,
+ * `createMutation` captures the returned options instead — see
+ * {@link MutationFactoryInput}.
+ */
+export type CreateMutationFactoryOptions<
+  TSource extends OptionsSource,
+  TData = unknown,
+  TError = DefaultError,
+  TVariables = void,
+  TOnMutateResult = unknown,
+> = MutationFactoryInput<
+  TSource,
+  MutationObserverOptions<TData, TError, TVariables, TOnMutateResult>
+>
+
+/**
+ * The factory form as inferred: `TOptions` is the concrete object the factory
+ * returns. Capturing it (rather than contextually typing the return as
+ * `MutationObserverOptions<…>`) keeps nested helper results precise; the
+ * result types are extracted afterwards by {@link InferMutationTypes}.
+ * Callbacks of a bare returned object get no contextual types — annotate them
+ * or build the object with `mutationOptions`.
+ */
+export type MutationFactoryInput<
+  TSource extends OptionsSource,
+  TOptions,
+> = {
+  /** See {@link CreateQueryOptions.name}. */
+  name?: string
+  source: TSource
+  mutation: (source: SourceValue<TSource>) => TOptions
+} & FactoryOnly<MutationObserverOptions>
+
+type InferredOptions<T> =
+  T extends MutationObserverOptions<infer D, infer E, infer V, infer C>
+    ? [D, E, V, C]
+    : never
+// Variables come from mutationFn's signature where present, so `() => …`
+// means void (TanStack's default) while `(input: unknown) => …` stays unknown.
+type InferVariables<T, Fallback> = T extends {
+  mutationFn?: infer F
+}
+  ? NonNullable<F> extends (...args: infer A) => any
+    ? A extends [] ? void : A[0]
+    : Fallback
+  : Fallback
+
+/**
+ * `[TData, TError, TVariables, TOnMutateResult]` of captured mutation options.
+ * An error type nothing mentions falls back to the registered `DefaultError`.
+ */
+export type InferMutationTypes<TOptions> =
+  InferredOptions<TOptions> extends [infer D, infer E, infer V, infer C]
+    ? [D, unknown extends E ? DefaultError : E, InferVariables<TOptions, V>, C]
+    : never
+
+type IsAny<T> = 0 extends 1 & T ? true : false
+
+/**
+ * The captured options must be valid options for the extracted types.
+ *
+ * Captured options with `any` data are rejected on purpose: that happens when
+ * a bare object's callback has no contextual type (`(data) => …` next to an
+ * annotated factory parameter). Rejecting it lets `createMutation` fall back
+ * to the contextually typed overload, which types such callbacks from their
+ * siblings, as `useMutation({ … })` does.
+ */
+export type MutationFactoryCheck<TOptions> =
+  IsAny<InferMutationTypes<TOptions>[0]> extends true
+    ? { mutation: 'createMutation: the factory must return mutation options' }
+    : MutationFactoryShapeCheck<TOptions>
+type MutationFactoryShapeCheck<TOptions> = [TOptions] extends [
+  MutationObserverOptions<
+    InferMutationTypes<TOptions>[0],
+    InferMutationTypes<TOptions>[1],
+    InferMutationTypes<TOptions>[2],
+    InferMutationTypes<TOptions>[3]
+  >,
+]
+  ? unknown
+  : { mutation: 'createMutation: the factory must return mutation options' }
+
+/** {@link MutationResult} of captured mutation options. */
+export type InferMutationResult<TOptions> = MutationResult<
+  InferMutationTypes<TOptions>[0],
+  InferMutationTypes<TOptions>[1],
+  InferMutationTypes<TOptions>[2],
+  InferMutationTypes<TOptions>[3]
+>
